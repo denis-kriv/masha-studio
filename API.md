@@ -1,141 +1,84 @@
-# Masha Studio · локальный API
+# Локальный API Masha Studio
 
-Запустите студию из Dock или командой `MASHA_NO_OPEN=1 make start` в папке установленного репозитория. На этом Mac базовый адрес — `http://127.0.0.1:8743/api`. Работайте через loopback без прокси. JSON в UTF-8. Все операции ниже доступны локальному агенту без браузера. Машиночитаемая схема — `GET http://127.0.0.1:8743/openapi.json`. Проекты и результаты задач приватны. У процесса с доступом к этому Mac есть доступ к студии. Не пробрасывайте порты.
+[Запустите студию](README.md#запуск) на Mac. Базовый адрес — `http://127.0.0.1:8743/api`. Все методы и схемы JSON есть в [OpenAPI](http://127.0.0.1:8743/openapi.json). Не открывайте порт во внешнюю сеть.
 
-## Команды для терминала
+## От импорта до MP4
+
+В одном окне Терминала создайте проект и загрузите видео длиной от двух секунд.
 
 ```sh
 B=http://127.0.0.1:8743/api
+H='Content-Type: application/json'
 curl -fsS "$B/projects"
-curl -fsS "$B/info"
-curl -fsS "$B/projects" -H 'Content-Type: application/json' -d '{"name":"Новая история"}'
+curl -fsS "$B/projects" -H "$H" -d '{"name":"Мой ролик"}'
 ```
 
-Скопируйте полученный id проекта в P. Замените путь к файлу. Отправка возвращает задачу, её id нужен для J. После завершения поле result содержит id материала A.
+Укажите в `P` ID проекта, в `file` — путь к ролику после `@`, в `J` — ID задачи из ответа на загрузку.
 
 ```sh
 P=project_id
-curl -fsS "$B/assets?project=$P" -F 'file=@/полный/путь/кружки.MOV'
+curl -fsS "$B/assets?project=$P" -F 'file=@/path/to/clip.mov'
 J=job_id
 curl -fsS "$B/jobs/$J"
-A=asset_id
-curl -fsS "$B/assets/$A"
-curl -fsS "$B/assets/$A/frame?at=0.25" -o frame.jpg
-curl -fsS "$B/assets/$A/sample?at=0&duration=2" -o sample.wav
 ```
 
-Для нового проекта версии 1 и видео длиной от 2 секунд можно выполнить следующие команды. В обычной работе читайте текущую версию перед изменением.
+Проверяйте задачу до статуса `done` или `error`. При успехе запишите ID из `result` в `A` и добавьте клип с заголовком.
 
 ```sh
-curl -fsS -X PATCH "$B/projects/$P" -H 'Content-Type: application/json' -d "{
-  \"version\":1,\"author\":\"Codex\",
-  \"add\":[
-    {\"id\":\"cup1\",\"kind\":\"video\",\"asset\":\"$A\",\"duration\":2},
-    {\"id\":\"heading1\",\"kind\":\"text\",\"text\":\"моя керамика\",\"duration\":2,\"font\":\"700\",\"size\":66,\"y\":0.26}
-  ]}"
+A=asset_id
+curl -fsS "$B/assets/$A"
 curl -fsS "$B/projects/$P"
-curl -fsS -X PATCH "$B/projects/$P" -H 'Content-Type: application/json' -d '{
-  "version":2,"author":"Codex",
-  "change":{"cup1":{"speed":0.8,"duration":2.5},"heading1":{"duration":1.5}}
-}'
-curl -fsS "$B/projects/$P/jobs/preview" -H 'Content-Type: application/json' -d '{"version":3}'
-curl -fsS "$B/projects/$P/jobs/export" -H 'Content-Type: application/json' -d '{"version":3,"width":1080,"fps":30,"bitrate":24}'
-curl -fsS "$B/jobs?project=$P"
+curl -fsS -X PATCH "$B/projects/$P" -H "$H" -d @- <<JSON
+{
+  "version": 1, "author": "Codex",
+  "add": [
+    {"id":"clip","kind":"video","asset":"$A","duration":2},
+    {"id":"title","kind":"text","text":"доброе утро","duration":2,"font":"700"}
+  ]
+}
+JSON
 ```
 
-После статуса `done` используйте id задачи экспорта.
+Замедлите клип до 0,8× и сократите заголовок. Числа 2 и 3 — версии в примере. Подставляйте текущую `version` из ответа сервера.
+
+```sh
+curl -fsS -X PATCH "$B/projects/$P" -H "$H" -d '{
+  "version":2,"change":{"clip":{"speed":0.8,"duration":2.5},"title":{"duration":1.5}}
+}'
+curl -fsS "$B/projects/$P/jobs/export" -H "$H" -d '{"version":3,"width":1080,"fps":30,"bitrate":24}'
+```
+
+Подставьте ID задачи экспорта. Скачивайте файл после `done`.
 
 ```sh
 J=export_job_id
+curl -fsS "$B/jobs/$J"
 curl -fsS "$B/jobs/$J/file" -o export.mp4
-ffprobe -v error -show_streams -show_format export.mp4
 ```
 
-Полный сценарий загрузки с ожиданием задач есть в `ceramics.py`. Команда из папки приложения создаёт ещё один проект «Керамика». Передайте именно подготовленные фрагменты в нужном порядке. Длины пропорционально сокращаются до 11,7 с от начала каждого файла, звук видео выключается, музыка берётся с начала. Суммарная длина видео и длина аудио должны быть не меньше 11,7 с. Выбор момента открытия крышки остаётся за монтажёром.
+## Изменение проекта
 
-```sh
-"$HOME/Library/Application Support/Masha Studio/runtime/.venv/bin/python" ceramics.py кружки.mov чайник.mov ваза.mov маслёнка.mov таксы.mov гусик.mov музыка.m4a
-```
+- Перед правкой выполните `GET /projects/{id}`. В `PATCH` передайте `version` и только нужные изменения. При `409` перечитайте проект и сравните затронутые поля перед повтором. `PUT` заменяет весь монтаж.
+- `add` добавляет элементы, `change` меняет поля по ID, `remove` принимает список ID. В `order` перечислите все итоговые ID ровно один раз, включая звук и текст. `assets` добавляет материалы в медиатеку.
+- `GET /projects/{id}/versions` возвращает историю, `GET /projects/{id}?version=2` — снимок. Правка `{"version":5,"restore":2}` создаёт версию 6 из версии 2.
 
-## Формат проекта
+## Время и дорожки
 
-`GET /projects/{id}` возвращает id, name, version, updated (Unix в секундах), author, duration, assets (массив ID), items и styles (словарь именованных стилей). Каждый элемент items хранится отдельно. Версия 1 появляется при создании. Время в секундах, разделитель — точка. Идентификаторы содержат от 1 до 80 символов A–Z, a–z, 0–9, «_» или «-». Автоматические ID создаются при отсутствии поля id. Для копии элемента создайте новый ID. Все IDs элементов уникальны в пределах проекта.
+Время в секундах. Сервер размещает `video` подряд в порядке `items`. У `overlay`, `audio`, `text` и `caption` собственный `start`. Длительность проекта равна максимуму `start + duration` по всем слоям.
 
-| Поле элемента | Значение |
+Позиция в исходнике равна `inPoint + (t − start) × speed`. Она задаёт `at` в запросах `GET /assets/{id}/frame?at=1` (JPEG) и `GET /assets/{id}/sample?at=1&duration=2` (WAV). Метки `beats` тоже отсчитываются от начала исходника.
+
+Inter Regular и Bold имеют ID `"400"` и `"700"`. Остальные ID возвращает `GET /fonts`. Все поля слоёв описаны в [model.py](model.py).
+
+## Фоновые задачи
+
+`POST /projects/{id}/jobs/{kind}` требует `version`. Статус и прогресс доступны по `GET /jobs/{id}`.
+
+| `kind` | Параметры и результат |
 |---|---|
-| kind | video — основная последовательность, overlay — вставка, audio — отдельный звук, text — текст, caption — субтитр |
-| asset | ID медиа для video, audio и overlay. Для текста и субтитров null |
-| start, duration | Позиция на выходе и длительность на выходе. duration обязательна и положительна |
-| inPoint, speed | Смещение в исходнике, множитель скорости 0.25–4. Последняя точка исходника равна inPoint + duration × speed |
-| x, y | Центр слоя в долях кадра. (0.5, 0.5) — центр, ось Y вниз |
-| scale | 1 заполняет холст с обрезкой лишнего. Пределы 0.05–6 |
-| crop | Обрезка картинки в процентах сверху, справа, снизу и слева, по 0–45. По умолчанию [0,0,0,0]. Масштаб при обрезке сохраняется |
-| opacity | Непрозрачность видео или вставки 0–100, по умолчанию 100 |
-| grade | Коррекция изображения видео или вставки. По умолчанию пустой объект |
-| beats | Метки аудио в секундах исходника. По умолчанию пустой список |
-| mute, gain | Отключение звука, линейная громкость 0–3. Через API по умолчанию false и 1. Для тихой вставки явно укажите mute=true |
-| fadeIn, fadeOut | Секунды линейного появления и затухания. 0.04 означает 40 мс |
-| text | Строка. Перенос в JSON задаётся через \n |
-| font, size, color | Строковые ID «400» и «700» — Inter Regular и Bold. Для Good Vibes Pro используйте «102590a5196b4ef991659b88c40d1f76». Размер в пикселях при ширине 1080. Цвет #rrggbb |
-| line, spacing, align | Множитель межстрочного интервала, расстояние между буквами в пикселях, left / center / right |
+| `preview` | MP4 540 × 960 |
+| `export` | `width` 1080 или 2160, `fps` 30 или 60, `bitrate` 4–180 Мбит/с |
+| `transcribe` | Список субтитров для `PATCH` → `add` |
+| `separate` | Передайте ID клипа в `item`. В `result.voice` и `result.backing` вернутся ID новых аудиоматериалов |
 
-Сервер последовательно раскладывает video без зазоров в порядке items и вычисляет start. Все другие слои остаются на своих абсолютных местах. Рисуются video, затем overlay, text и caption. Внутри типа более поздний элемент выше. Длина проекта равна максимальному концу всех элементов, включая музыку. Для изменения скорости с сохранением материала задайте duration = старая duration × старая speed / новая speed. Позиции визуальных слоёв округляются к ближайшей сетке кадров на выходе. Для кроссфейда у A и B задайте A.fadeOut = B.fadeIn = d, B.start = A.start + A.duration − d. Чтобы отделить речь, добавьте audio с тем же asset, start, duration, inPoint, speed и исходными настройками звука, а у video поставьте mute=true.
-
-## Картинка и метки
-
-Нейтральное значение числовых параметров grade равно 0. Значения по умолчанию для новых полей могут отсутствовать в ответах. Для точечного PATCH передавайте внутри grade только нужные ключи. Для hsl и curves применяется слияние по именам цветов и каналов. Чтобы сбросить значение, передайте 0, нейтральную тройку HSL либо прямую кривую. PUT записывает весь снимок.
-
-- От −100 до 100 поддерживаются brightness, exposure, contrast, saturation, vibrance, highlights, shadows, whites, blacks, temperature, tint.
-- От 0 до 100 поддерживаются fade, dim, sharpness, clarity, vignette, grain. Параметр dim затемняет только изображение выбранного слоя.
-- hsl содержит ключи red, orange, yellow, green, cyan, blue, purple, pink. Значение каждого — три числа от −100 до 100 для тона, насыщенности и светлоты. Нейтральная тройка — [0,0,0].
-- curves содержит ключи rgb, r, g, b. Значение каждого — пять выходных уровней от 0 до 100 при входных [0,25,50,75,100]. Между точками линейная интерполяция.
-- Позиция метки на шкале равна start + (beat − inPoint) / speed. Храните отсортированные секунды без дублей. Позиции за пределами фрагмента скрыты. Замена музыки требует замены beats, очистка — пустой массив.
-
-Пример для шестой версии проекта с клипом cup1 и музыкой song1
-
-```sh
-curl -fsS -X PATCH "$B/projects/$P" -H 'Content-Type: application/json' -d '{
-  "version":6,"author":"Codex",
-  "change":{
-    "cup1":{"grade":{"temperature":8,"dim":15,"hsl":{"orange":[0,-6,3]},"curves":{"rgb":[0,22,50,78,100]}}},
-    "song1":{"beats":[0.25,0.75,1.25,1.75]}
-  }
-}'
-curl -fsS "$B/projects/$P/jobs/separate" -H 'Content-Type: application/json' -d '{"version":7,"item":"song1"}'
-```
-
-Для отделения голоса проверьте voice в GET /info. Вызов separate обрабатывает исходный интервал выбранного клипа до применения громкости и скорости. В result возвращаются item, asset, inPoint, length в исходных секундах, voice и backing — ID двух новых WAV. Сама задача не перезаписывает монтаж. Чтобы применить результат через API, проверьте версию и одним PATCH отключите звук оригинала и добавьте две дорожки audio с уникальными ID, соответствующими asset из voice и backing, inPoint=0 и значениями start, speed, duration, gain, fadeIn, fadeOut исходного фрагмента. Для backing установите mute=true. Если задача запущена через интерфейс, результат при возвращении в проект принимает тот же браузер.
-
-## Методы
-
-Все пути ниже относительны к базовому адресу.
-
-| Метод и путь | Назначение |
-|---|---|
-| GET /info | `speech` и `voice` показывают доступность локальных моделей, `phone` — доступ с телефона, `demo` — ID демо, `busy` — наличие задач в очереди или в работе |
-| POST /grade | Тело — объект grade. Для предпросмотра возвращает RGB8 17 × 17 × 17, красный канал меняется быстрее остальных. Без цветовых изменений ответ пуст |
-| POST /projects/{id}/jobs/separate | Обязательны version и item. Локальное разделение голоса и фона для звука выбранного элемента |
-| GET /projects | Карточки текущих проектов по убыванию времени изменения |
-| POST /projects | Создаёт проект из {"name":"Название"}. Необязательное поле copy содержит ID другого проекта |
-| GET /projects/{id}?version=2 | Снимок версии 2. Без параметра возвращает текущий |
-| GET /projects/{id}/versions | Версии от новой к старой |
-| PATCH /projects/{id} | Одна атомарная правка. Обязателен version. Допускаются author, name, assets для добавления материалов, add, change, remove, order, restore |
-| PUT /projects/{id} | Полная запись только полей version, name, items, assets, styles, author. Опущенные массивы и стили будут очищены |
-| DELETE /projects/{id}?version=3 | Удаляет проект вместе с историей. Медиа и ранее созданные файлы сохраняются |
-| POST /assets?project={id} | multipart/form-data, одно поле file. Параметр project помечает задачу. Привязка материала происходит при PATCH через assets или add |
-| GET /assets/{aid} | Имя, тип, кодек, длительность, размеры с учётом поворота, fps, rotation, hdr, audio, wave, thumbs и доступные метки цвета |
-| GET /assets/{aid}/frame?at=1.2 | JPEG из оригинала. Позиция в исходнике |
-| GET /assets/{aid}/sample?at=1&duration=5 | WAV mono 16 кГц, до 120 с |
-| GET /assets/{aid}/cover, /strip, /proxy, /sound | Обложка, лента кадров, видео или фото для просмотра, аудио для просмотра. Для sound можно задать ?speed=0.8 |
-| GET /fonts, POST /fonts | Список дополнительных шрифтов, включая Good Vibes Pro, или загрузка TTF/OTF в поле file. Возвращает id и name |
-| GET /fonts/{id} | Файл шрифта |
-| POST /projects/{id}/jobs/preview | Тело {"version":3}. MP4 540 × 960, 30 кадров/с |
-| POST /projects/{id}/jobs/export | version, width 1080 или 2160, fps 30 или 60, bitrate 4–180 Мбит/с. По умолчанию 1080, 30, 24 |
-| POST /projects/{id}/jobs/transcribe | Тело {"version":3}. Распознаёт слышимый микс на Mac. Результат — список caption. Через API его нужно принять через PATCH add с той же версией |
-| GET /jobs?project={id} | До 100 последних задач. Без project — общая очередь |
-| GET /jobs/{jid} | status queued / running / done / error, progress 0–100, result или error |
-| GET /jobs/{jid}/file | Готовый MP4. С ?inline=true можно воспроизводить в браузере |
-
-PATCH принимает `change` как словарь ID → изменённые поля, `remove` как массив ID, `add` как массив новых объектов. Если указан `order`, он должен перечислить все оставшиеся и добавленные ID ровно по одному разу, включая звук и текст. Восстановление `{"version":7,"restore":3}` создаёт версию 8 с монтажом версии 3. Снимки не изменяются задним числом.
-
-HTTP 409 означает, что номер версии уже устарел. Прочитайте актуальный снимок, сравните элементы и согласуйте конкурирующие правки. 422 означает ошибку формата, шрифта, диапазона или связей. 404 — неизвестный ресурс. Для ошибок обработки проверяйте status и error задачи. Веб-интерфейс и агенты работают с одной SQLite через эти методы.
+Доступность моделей показывают `speech` и `voice` в `GET /info`.
