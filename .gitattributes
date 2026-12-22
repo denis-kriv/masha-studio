@@ -1,0 +1,7 @@
+* text=auto
+Makefile text eol=lf
+*.swift text eol=lf
+*.zsh text eol=lf
+*.py text eol=lf
+*.ttf binary
+*.png binary
